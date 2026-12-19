@@ -37,6 +37,7 @@ class Database:
         self.conn = self._open()
 
     def _open(self) -> sqlite3.Connection:
+        conn = None
         try:
             conn = self._connect()
             if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
@@ -44,21 +45,23 @@ class Database:
             self.migrate(conn)
             return conn
         except sqlite3.DatabaseError:
+            if conn is not None:
+                conn.close()  # у Windows відкритий файл не можна перейменувати
             return self._recover()
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, isolation_level=None)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys=ON")
-        conn.execute("PRAGMA journal_mode=WAL")
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.DatabaseError:
+            conn.close()
+            raise
         return conn
 
     def _recover(self) -> sqlite3.Connection:
         """Пошкоджену БД переносимо вбік (дані не знищуються) і створюємо нову."""
-        try:
-            self.conn.close()  # type: ignore[attr-defined]
-        except AttributeError:
-            pass
         self.recovered_from = self.path.with_suffix(f".corrupt-{int(time.time())}")
         for suffix in ("", "-wal", "-shm"):
             src = Path(str(self.path) + suffix)

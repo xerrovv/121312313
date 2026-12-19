@@ -19,6 +19,11 @@ class LiveMetrics:
         self.history = {k: deque(maxlen=history) for k in ("cpu", "ram", "disk", "net_down", "net_up")}
         self._net: tuple[float, int, int] | None = None
         self.root = (os.environ.get("SystemDrive", "C:") + "\\") if os.name == "nt" else "/"
+        if self.ps is not None:
+            try:
+                self.ps.cpu_percent(None)  # перший виклик psutil завжди 0: «прогріваємо»
+            except Exception:  # noqa: BLE001
+                pass
 
     def sample(self) -> dict[str, Any]:
         out: dict[str, Any] = dict.fromkeys(("cpu", "cpu_mhz", "ram", "ram_used_gb", "ram_total_gb", "disk", "net_down", "net_up"))
