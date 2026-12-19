@@ -8,6 +8,7 @@ select = ["E", "F", "I", "B", "UP"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 
 [tool.ruff.lint.per-file-ignores]
 "nexus_core/db.py" = ["E501"]

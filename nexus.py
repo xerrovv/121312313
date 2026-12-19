@@ -5,7 +5,7 @@ from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPen, QPixma
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import *
 
-VERSION = "5.1"
+VERSION = "5.2"
 from compx import CompXPage
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -405,7 +405,7 @@ def label(text, name=""):
     w = QLabel(text); w.setObjectName(name); w.setWordWrap(True); return w
 
 def button(text, slot, name=""):
-    b = QPushButton(text); b.setObjectName(name); b.setCursor(Qt.PointingHandCursor); b.clicked.connect(slot); return b
+    b = QPushButton(text.replace("&", "&&")); b.setObjectName(name); b.setCursor(Qt.PointingHandCursor); b.clicked.connect(slot); return b
 
 class Main(QMainWindow):
     def __init__(self):
@@ -427,7 +427,7 @@ class Main(QMainWindow):
         for i, title in enumerate(["Усі функції"] + [g[0] for g in GROUPS]):
             b = button(title.capitalize() if i else title, lambda _=False, n=i - 1: self.filter_cards(n), "nav")
             b.setCheckable(True); b.setAutoExclusive(True); b.setChecked(i == 0); nav.addWidget(b)
-        nav.addStretch(); nav.addWidget(button("Backup & Restore", self.open_backup, "nav")); nav.addWidget(button("Логи та помилки", self.open_logs, "nav")); nav.addWidget(button("CompX: послуги, контакти, Windows", lambda: self.show_page(5), "nav")); nav.addWidget(button("Панель стану (Dashboard)", self.open_dashboard, "nav")); nav.addWidget(button("Твіки та відкат", lambda: self.open_tweaks(), "nav")); nav.addWidget(button("Налаштування", lambda: self.show_page(6), "nav")); head = QHBoxLayout(); logo = QLabel(); logo.setPixmap(svg(LOGO, 44))
+        nav.addStretch(); nav.addWidget(button("Backup & Restore", self.open_backup, "nav")); nav.addWidget(button("Логи та помилки", self.open_logs, "nav")); nav.addWidget(button("CompX", lambda: self.show_page(5), "nav")); nav.addWidget(button("Панель стану (Dashboard)", self.open_dashboard, "nav")); nav.addWidget(button("Твіки та відкат", lambda: self.open_tweaks(), "nav")); nav.addWidget(button("Налаштування", lambda: self.show_page(6), "nav")); head = QHBoxLayout(); logo = QLabel(); logo.setPixmap(svg(LOGO, 44))
         head.addWidget(logo); head.addWidget(label("NEXUS Windows Setup", "title"), 1); head.addWidget(label("v" + VERSION, "dim")); v.addLayout(head)
         self.info = label("Визначення системи…", "panel"); v.addWidget(self.info)
         search = QLineEdit(); search.setPlaceholderText("Пошук функції…"); search.textChanged.connect(self.search_tasks); v.addWidget(search)
@@ -444,7 +444,7 @@ class Main(QMainWindow):
         glow = QGraphicsDropShadowEffect(blurRadius=36, color=QColor("#2f8cff")); glow.setOffset(0, 0); big.setGraphicsEffect(glow); v.addWidget(big)
 
     def filter_cards(self, n):
-        self.stack.setCurrentIndex(0)
+        self.stack.setCurrentIndex(0); self.stack.widget(0).setGraphicsEffect(None)
         for i, c in enumerate(self.cards): c.setVisible(n < 0 or i == n)
 
     def search_tasks(self, text):
@@ -600,8 +600,9 @@ class Main(QMainWindow):
         self.dinfo = label("Збираю інформацію про систему…", "panel"); v.addWidget(self.dinfo)
         self.dbars = {}
         for key, name in (("cpu", "CPU"), ("ram", "RAM"), ("disk", "Диск"), ("net_down", "Мережа ↓")):
-            row = QHBoxLayout(); lab = QLabel(name); lab.setMinimumWidth(80); bar = QProgressBar(); spark = Sparkline(); val = QLabel("Недоступно"); val.setMinimumWidth(150)
-            for w in (lab, bar, spark, val): row.addWidget(w, 3 if w is spark else 0)
+            row = QHBoxLayout(); lab = QLabel(name); lab.setMinimumWidth(80); bar = QProgressBar(); spark = Sparkline(None if key == "net_down" else 100); val = QLabel("Недоступно"); val.setMinimumWidth(150)
+            bar.setTextVisible(False); bar.setMinimumWidth(220)
+            for w, st in ((lab, 0), (bar, 2), (spark, 3), (val, 0)): row.addWidget(w, st)
             v.addLayout(row); self.dbars[key] = (bar, spark, val)
         self.dhealth = label("", "head"); v.addWidget(self.dhealth)
         self.dlist = QListWidget(); self.dlist.currentRowChanged.connect(self.show_rec); v.addWidget(self.dlist, 1)
@@ -612,6 +613,7 @@ class Main(QMainWindow):
 
     def open_dashboard(self):
         self.show_page(8)
+        if self.dash: self.dash_tick()
         if self.dash and not self.recs and not getattr(self, "collecting", False): self.collect_dashboard()
 
     def collect_dashboard(self):
@@ -632,6 +634,7 @@ class Main(QMainWindow):
         why = "; ".join(f"{t} (−{p})" for t, p in parts) or "знижувальних факторів не виявлено"
         self.dhealth.setText(f"Стан системи: {value}/100, {health.label(value)}. Оцінка за відкритими критеріями: {why}")
         self.dlist.clear(); self.dlist.addItems([f"{'Проблема' if r.kind == 'problem' else 'Рекомендація'}: {r.title}" for r in self.recs] or ["Проблем не виявлено"])
+        if self.recs: self.dlist.setCurrentRow(0)
 
     def show_rec(self, row):
         if not 0 <= row < len(self.recs): return
@@ -665,7 +668,11 @@ class Main(QMainWindow):
         self.worker.requestInterruption(); self.stop.setEnabled(False); self.stop.setText("Зупиняю після поточного завдання…")
 
     def show_page(self, n):
-        self.stack.setCurrentIndex(n); w = self.stack.currentWidget()
+        prev = getattr(self, "fade", None)
+        if prev is not None:  # перервана анімація не повинна лишати сторінку прозорою
+            prev.stop(); old = getattr(self, "fade_page", None)
+            if old is not None: old.setGraphicsEffect(None)
+        self.stack.setCurrentIndex(n); w = self.stack.currentWidget(); self.fade_page = w
         fx = QGraphicsOpacityEffect(w); w.setGraphicsEffect(fx)
         self.fade = QPropertyAnimation(fx, b"opacity"); self.fade.setDuration(350)
         self.fade.setStartValue(0.0); self.fade.setEndValue(1.0)
@@ -744,13 +751,13 @@ def save_theme(name):
     except OSError: pass
 
 class Sparkline(QWidget):
-    def __init__(self):
-        super().__init__(); self.values = []; self.setMinimumHeight(46)
+    def __init__(self, fixed_max=None):
+        super().__init__(); self.values = []; self.fixed_max = fixed_max; self.setMinimumHeight(46)
     def set_values(self, values):
         self.values = list(values); self.update()
     def paintEvent(self, e):
         if len(self.values) < 2: return
-        p = QPainter(self); p.setRenderHint(QPainter.Antialiasing); w, h = self.width(), self.height(); top = max(max(self.values), 1.0)
+        p = QPainter(self); p.setRenderHint(QPainter.Antialiasing); w, h = self.width(), self.height(); top = self.fixed_max or max(max(self.values), 1.0)
         pts = [(w * i / (len(self.values) - 1), h - 4 - (h - 8) * v / top) for i, v in enumerate(self.values)]
         p.setPen(QPen(QColor(self.palette().highlight().color()), 2))
         for a, b in zip(pts, pts[1:]): p.drawLine(QLineF(a[0], a[1], b[0], b[1]))
@@ -797,6 +804,10 @@ QComboBox{background:rgba(6,9,18,175);border:1px solid #2a2f38;border-radius:9px
 QComboBox QAbstractItemView{background:#12161f;selection-background-color:@ACC}
 QTabWidget::pane{border:0}QTabBar::tab{padding:10px 16px;color:#9aa4b2}QTabBar::tab:selected{color:#fff;border-bottom:2px solid @ACC}
 QScrollBar:vertical{background:transparent;width:10px}QScrollBar::handle:vertical{background:rgba(255,255,255,40);border-radius:5px}
+QScrollBar:horizontal{background:transparent;height:10px}QScrollBar::handle:horizontal{background:rgba(255,255,255,40);border-radius:5px}
+QScrollBar::add-line,QScrollBar::sub-line{width:0;height:0;border:0}QScrollBar::add-page,QScrollBar::sub-page{background:transparent}
+QListWidget::item{padding:5px 6px}QListWidget::item:selected{background:@ACC;color:#fff;border-radius:6px}
+QTabBar::tab{border:0;background:transparent}
 """)
 
 if __name__ == "__main__":
